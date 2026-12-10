@@ -7,13 +7,15 @@ import { join } from 'node:path';
 import { openDb } from '../db.js';
 import { createApp, seoulToday } from '../server.js';
 
-let server, base, db, dir;
+let server, base, db, dir, cookie; // cookie: 시험용 사용자 한 명의 로그인 쿠키
 before(async () => {
   dir = mkdtempSync(join(tmpdir(), 'pds-test-')); // 테스트마다 빈 임시 DB 파일
   db = await openDb('file:' + join(dir, 'test.db').split(String.fromCharCode(92)).join('/')); // 윈도 경로도 file: URL로
   server = createServer(createApp(db));
   await new Promise((r) => server.listen(0, r));
   base = `http://localhost:${server.address().port}`;
+  const reg = await fetch(base + '/api/auth/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'tester@example.com', password: 'test-password-1' }) });
+  cookie = reg.headers.get('set-cookie').split(';')[0];
 });
 after(async () => {
   await new Promise((r) => server.close(r));
@@ -22,7 +24,7 @@ after(async () => {
 });
 
 const call = async (path, body, method = body ? 'POST' : 'GET') => {
-  const res = await fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+  const res = await fetch(base + path, { method, headers: { 'Content-Type': 'application/json', Cookie: cookie }, body: body && JSON.stringify(body) });
   return { status: res.status, body: await res.json(), headers: res.headers };
 };
 
@@ -92,7 +94,7 @@ test('내보내기는 모든 자료를 파일 한 개로 준다', async () => {
 test('없는 주소 404, 허용 안 되는 메서드 405, 잘못된 JSON 400', async () => {
   assert.deepEqual((await call('/api/nope')).body, { error: '없는 주소입니다' });
   assert.equal((await call('/api/export', {}, 'POST')).status, 405);
-  const res = await fetch(base + '/api/plans', { method: 'POST', body: '{bad' });
+  const res = await fetch(base + '/api/plans', { method: 'POST', headers: { Cookie: cookie }, body: '{bad' });
   assert.equal(res.status, 400);
   assert.equal((await fetch(base + '/../server.js')).status, 404);
 });

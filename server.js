@@ -1,7 +1,9 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { openDb } from './db.js';
+import { hashPassword, verifyPassword, DUMMY_HASH, newToken, tokenHash, SESSION_DAYS, readCookie, makeLimiter } from './auth.js';
 
 const PUBLIC = join(import.meta.dirname, 'public');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json' };
@@ -57,10 +59,13 @@ const id = (v, name) => { if (!/^\d+$/.test(String(v))) bad(`${name}이(가) 올
 const SORTS = { due: 't.due_date', priority: 't.priority', estimate: 't.estimate_min', title: 't.title COLLATE NOCASE', created: 't.id' };
 const TIE = 't.due_date ASC, t.priority ASC, t.id ASC';
 
-export function createApp(db) {
+export function createApp(db, { regMax = 10 } = {}) {
   const { q, batch } = db;
-  const plan = async (pid) => (await q('SELECT * FROM plans WHERE id = ? AND deleted_at IS NULL').get(pid)) ?? (() => { throw new HttpError(404, '없는 계획입니다'); })();
-  const task = async (tid) => (await q('SELECT * FROM tasks WHERE id = ? AND deleted_at IS NULL').get(tid)) ?? (() => { throw new HttpError(404, '없는 할 일입니다'); })();
+  // 지금 요청을 보낸 사람(로그인한 user id). 모든 자료 조회가 이 값으로 걸러진다
+  const als = new AsyncLocalStorage();
+  const uid = () => als.getStore();
+  const plan = async (pid) => (await q('SELECT * FROM plans WHERE id = ? AND user_id = ? AND deleted_at IS NULL').get(pid, uid())) ?? (() => { throw new HttpError(404, '없는 계획입니다'); })();
+  const task = async (tid) => (await q('SELECT * FROM tasks WHERE id = ? AND user_id = ? AND deleted_at IS NULL').get(tid, uid())) ?? (() => { throw new HttpError(404, '없는 할 일입니다'); })();
 
   function planInput(b) {
     const p = {
@@ -87,7 +92,7 @@ export function createApp(db) {
                 (SELECT COUNT(*) FROM work_logs w WHERE w.task_id = t.id AND w.blocked_reason <> '') AS blocked_count,
                 (SELECT group_concat(tag, ',') FROM task_tags g WHERE g.task_id = t.id) AS tag_list
               FROM tasks t LEFT JOIN completions c ON c.task_id = t.id LEFT JOIN plans p ON p.id = t.plan_id
-              WHERE t.deleted_at IS NULL AND (${where}) ORDER BY ${order}`).all(...params)).map(({ tag_list, ...t }) => ({
+              WHERE t.user_id = ? AND t.deleted_at IS NULL AND (${where}) ORDER BY ${order}`).all(uid(), ...params)).map(({ tag_list, ...t }) => ({
       ...t,
       tags: tag_list ? tag_list.split(',').sort() : [],
       done: !!t.done_date,
@@ -121,13 +126,56 @@ export function createApp(db) {
     return { title: text(b.title, '할 일 이름'), due, estimate: minutes(b.estimate_min, '예상 시간'), priority: priority(b.priority), tags: tagList(b.tags) };
   }
 
+  // ---- 가입·로그인 ----
+  const loginLimit = makeLimiter(5), regLimit = makeLimiter(regMax);
+  // shortcut: Render 같은 프록시 뒤에서는 x-forwarded-for의 첫 값을 믿는다. 프록시 없이 공개하면 이 값은 속일 수 있다
+  const ipOf = (req) => String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',')[0].trim();
+  async function startSession(ctx, userId) {
+    const token = newToken(), t = now();
+    await q('DELETE FROM sessions WHERE expires_at < ?').run(t);
+    await q('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?,?,?,?)').run(tokenHash(token), userId, t, new Date(Date.now() + SESSION_DAYS * 86400_000).toISOString());
+    ctx.headers['Set-Cookie'] = `sid=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_DAYS * 86400}${ctx.secure ? '; Secure' : ''}`;
+  }
+  const authRoutes = [
+    ['POST', /^\/api\/auth\/register$/, async (_, b, __, ctx) => {
+      if (regLimit.blocked(ctx.ip)) throw new HttpError(429, '잠시 뒤에 다시 시도해 주세요');
+      regLimit.fail(ctx.ip);
+      const email = text(b.email, '이메일', { max: 200 }).toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) bad('이메일 형식이 올바르지 않습니다');
+      if (typeof b.password !== 'string' || b.password.length < 8 || b.password.length > 200) bad('비밀번호는 8자 이상 200자 이하로 입력하세요');
+      const r = await q('INSERT INTO users (email, pw_hash, created_at) VALUES (?,?,?) ON CONFLICT(email) DO NOTHING').run(email, await hashPassword(b.password), now());
+      if (!r.changes) throw new HttpError(409, '이미 가입된 이메일입니다'); // shortcut: 가입 화면에서는 이미 쓰는 이메일임을 알려 준다(로그인 화면은 알려 주지 않는다)
+      await startSession(ctx, r.lastInsertRowid);
+      return [201, { id: r.lastInsertRowid, email }];
+    }],
+    ['POST', /^\/api\/auth\/login$/, async (_, b, __, ctx) => {
+      const email = typeof b.email === 'string' ? b.email.trim().toLowerCase().slice(0, 200) : '', pw = typeof b.password === 'string' ? b.password.slice(0, 200) : '';
+      const key = ctx.ip + '|' + email;
+      if (loginLimit.blocked(key)) throw new HttpError(429, '로그인에 여러 번 실패했습니다. 10분 뒤에 다시 시도해 주세요');
+      const u = await q('SELECT id, email, pw_hash FROM users WHERE email = ?').get(email);
+      const ok = await verifyPassword(pw, u?.pw_hash ?? DUMMY_HASH) && !!u; // 없는 이메일도 같은 시간·같은 문구
+      if (!ok) { loginLimit.fail(key); throw new HttpError(401, '이메일 또는 비밀번호가 맞지 않습니다'); }
+      loginLimit.reset(key);
+      await startSession(ctx, u.id);
+      return { id: u.id, email: u.email };
+    }],
+    ['POST', /^\/api\/auth\/logout$/, async (_, __, ___, ctx) => {
+      if (ctx.sid) await q('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash(ctx.sid));
+      ctx.headers['Set-Cookie'] = `sid=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${ctx.secure ? '; Secure' : ''}`;
+      return { ok: true };
+    }],
+    ['GET', /^\/api\/auth\/me$/, async (_, __, ___, ctx) => ctx.user],
+  ];
+  const PUBLIC_API = /^\/api\/auth\/(register|login|logout)$/; // 로그인 없이 부를 수 있는 API는 이 셋뿐
+
   const routes = [
+    ...authRoutes,
     // ?status=open(진행 중) | closed(끝남) | deleted(삭제 표시) — 없으면 삭제하지 않은 계획 전부
     ['GET', /^\/api\/plans$/, async (_, __, sp) => {
       const st = sp.get('status') ?? '';
       const where = { '': 'deleted_at IS NULL', open: 'deleted_at IS NULL AND closed_at IS NULL', closed: 'deleted_at IS NULL AND closed_at IS NOT NULL', deleted: 'deleted_at IS NOT NULL' }[st];
       if (!where) bad('status는 open·closed·deleted 중 하나여야 합니다');
-      return q(`SELECT * FROM plans WHERE ${where} ORDER BY start_date DESC, id DESC`).all();
+      return q(`SELECT * FROM plans WHERE user_id = ? AND ${where} ORDER BY start_date DESC, id DESC`).all(uid());
     }],
     // 계획과 첫 이력은 한 트랜잭션(batch)으로: 이력은 방금 넣은 계획 id(last_insert_rowid)를 쓴다
     ['POST', /^\/api\/plans$/, async (_, b) => {
@@ -139,8 +187,8 @@ export function createApp(db) {
         carried = src.improvement; from = src.id;
       }
       const [r] = await batch([
-        ['INSERT INTO plans (title, goal, success_criteria, priority, estimate_min, start_date, end_date, carried_improvement, carried_from_plan_id, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-          p.title, p.goal, p.success_criteria, p.priority, p.estimate_min, p.start_date, p.end_date, carried, from, t, t],
+        ['INSERT INTO plans (user_id, title, goal, success_criteria, priority, estimate_min, start_date, end_date, carried_improvement, carried_from_plan_id, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+          uid(), p.title, p.goal, p.success_criteria, p.priority, p.estimate_min, p.start_date, p.end_date, carried, from, t, t],
         ['INSERT INTO plan_revisions (plan_id, before_json, after_json, reason, changed_at) VALUES (last_insert_rowid(), NULL, ?, ?, ?)', JSON.stringify(p), '처음 계획', t],
       ]);
       return [201, await planOut(Number(r.lastInsertRowid))];
@@ -176,7 +224,7 @@ export function createApp(db) {
       return { id: Number(pid), deleted: true, message: '계획을 삭제했습니다. 삭제한 계획에서 복구할 수 있습니다' };
     }],
     ['POST', /^\/api\/plans\/(\d+)\/restore$/, async ([pid]) => {
-      const p = await q('SELECT * FROM plans WHERE id = ? AND deleted_at IS NOT NULL').get(pid);
+      const p = await q('SELECT * FROM plans WHERE id = ? AND user_id = ? AND deleted_at IS NOT NULL').get(pid, uid());
       if (!p) throw new HttpError(404, '삭제한 계획이 아닙니다');
       await batch([['UPDATE tasks SET deleted_at = NULL WHERE plan_id = ? AND deleted_at = ?', pid, p.deleted_at], ['UPDATE plans SET deleted_at = NULL WHERE id = ?', pid]]);
       return planOut(pid);
@@ -213,7 +261,7 @@ export function createApp(db) {
       const p = b.plan_id ? await plan(Number(b.plan_id)) : null;
       const x = taskInput(b, p), t = now();
       const [r] = await batch([
-        ['INSERT INTO tasks (plan_id, title, due_date, estimate_min, priority, created_at, updated_at) VALUES (?,?,?,?,?,?,?)', p?.id ?? null, x.title, x.due, x.estimate, x.priority, t, t],
+        ['INSERT INTO tasks (user_id, plan_id, title, due_date, estimate_min, priority, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)', uid(), p?.id ?? null, x.title, x.due, x.estimate, x.priority, t, t],
         ...x.tags.map((tag) => ['INSERT INTO task_tags (task_id, tag) VALUES (last_insert_rowid(), ?)', tag]),
       ]);
       return [201, (await tasksWhere('t.id = ?', [Number(r.lastInsertRowid)]))[0]];
@@ -242,8 +290,8 @@ export function createApp(db) {
       return {
         date: d, tasks, review: review(tasks),
         overdue: d === seoulToday() ? await tasksWhere('t.due_date < ? AND c.id IS NULL', [d]) : [],
-        logs: await q('SELECT w.*, t.title AS task_title FROM work_logs w JOIN tasks t ON t.id = w.task_id WHERE w.work_date = ? AND t.deleted_at IS NULL ORDER BY w.id').all(d),
-        entry: (await q('SELECT * FROM diary_entries WHERE entry_date = ?').get(d)) ?? null,
+        logs: await q('SELECT w.*, t.title AS task_title FROM work_logs w JOIN tasks t ON t.id = w.task_id WHERE w.work_date = ? AND t.user_id = ? AND t.deleted_at IS NULL ORDER BY w.id').all(d, uid()),
+        entry: (await q('SELECT * FROM diary_entries WHERE entry_date = ? AND user_id = ?').get(d, uid())) ?? null,
       };
     }],
     ['GET', /^\/api\/days\/([\d-]+)\/review\/(\w+)$/, async ([d, metric]) => {
@@ -260,18 +308,18 @@ export function createApp(db) {
         went_well: text(b.went_well, '잘된 점', { required: false, max: 2000 }), to_change: text(b.to_change, '바꿀 점', { required: false, max: 2000 }) };
       if (!e.title && !e.body && !e.went_well && !e.to_change) bad('일기에 한 글자라도 적어 주세요');
       const t = now();
-      await q(`INSERT INTO diary_entries (entry_date, mood, title, body, went_well, to_change, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)
-         ON CONFLICT(entry_date) DO UPDATE SET mood=excluded.mood, title=excluded.title, body=excluded.body,
+      await q(`INSERT INTO diary_entries (user_id, entry_date, mood, title, body, went_well, to_change, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(user_id, entry_date) DO UPDATE SET mood=excluded.mood, title=excluded.title, body=excluded.body,
            went_well=excluded.went_well, to_change=excluded.to_change, updated_at=excluded.updated_at`)
-        .run(d, mood, e.title, e.body, e.went_well, e.to_change, t, t);
-      return q('SELECT * FROM diary_entries WHERE entry_date = ?').get(d);
+        .run(uid(), d, mood, e.title, e.body, e.went_well, e.to_change, t, t);
+      return q('SELECT * FROM diary_entries WHERE entry_date = ? AND user_id = ?').get(d, uid());
     }],
     // 한 해 달력: 달마다 일기 장수와 할 일 완료/전체
     ['GET', /^\/api\/year\/(\d{4})$/, async ([y]) => {
       const rows = {};
       const row = (m) => (rows[m] ??= { month: m, entries: 0, tasks: 0, done: 0 });
-      (await q("SELECT substr(entry_date, 1, 7) m, COUNT(*) n FROM diary_entries WHERE entry_date LIKE ? GROUP BY m").all(y + '-%')).forEach((r) => { row(r.m).entries = r.n; });
-      (await q("SELECT substr(t.due_date, 1, 7) m, COUNT(*) n, COUNT(c.id) d FROM tasks t LEFT JOIN completions c ON c.task_id = t.id WHERE t.deleted_at IS NULL AND t.due_date LIKE ? GROUP BY m").all(y + '-%'))
+      (await q("SELECT substr(entry_date, 1, 7) m, COUNT(*) n FROM diary_entries WHERE user_id = ? AND entry_date LIKE ? GROUP BY m").all(uid(), y + '-%')).forEach((r) => { row(r.m).entries = r.n; });
+      (await q("SELECT substr(t.due_date, 1, 7) m, COUNT(*) n, COUNT(c.id) d FROM tasks t LEFT JOIN completions c ON c.task_id = t.id WHERE t.user_id = ? AND t.deleted_at IS NULL AND t.due_date LIKE ? GROUP BY m").all(uid(), y + '-%'))
         .forEach((r) => { Object.assign(row(r.m), { tasks: r.n, done: r.d }); });
       return Object.values(rows).sort((a, b) => a.month.localeCompare(b.month));
     }],
@@ -280,11 +328,11 @@ export function createApp(db) {
       date(m + '-01', '달');
       const rows = {};
       const row = (d) => (rows[d] ??= { date: d, tasks: 0, done: 0, logs: 0, entry: null });
-      const add = async (sql, key) => (await q(sql).all(m + '-%')).forEach((r) => { row(r.d)[key] = r.n; });
-      await add('SELECT due_date d, COUNT(*) n FROM tasks WHERE deleted_at IS NULL AND due_date LIKE ? GROUP BY d', 'tasks');
-      await add('SELECT t.due_date d, COUNT(*) n FROM tasks t JOIN completions c ON c.task_id = t.id WHERE t.deleted_at IS NULL AND t.due_date LIKE ? GROUP BY d', 'done');
-      await add('SELECT w.work_date d, COUNT(*) n FROM work_logs w JOIN tasks t ON t.id = w.task_id WHERE t.deleted_at IS NULL AND w.work_date LIKE ? GROUP BY d', 'logs');
-      (await q('SELECT entry_date d, mood, title, substr(body, 1, 120) AS excerpt FROM diary_entries WHERE entry_date LIKE ?').all(m + '-%'))
+      const add = async (sql, key) => (await q(sql).all(uid(), m + '-%')).forEach((r) => { row(r.d)[key] = r.n; });
+      await add('SELECT due_date d, COUNT(*) n FROM tasks WHERE user_id = ? AND deleted_at IS NULL AND due_date LIKE ? GROUP BY d', 'tasks');
+      await add('SELECT t.due_date d, COUNT(*) n FROM tasks t JOIN completions c ON c.task_id = t.id WHERE t.user_id = ? AND t.deleted_at IS NULL AND t.due_date LIKE ? GROUP BY d', 'done');
+      await add('SELECT w.work_date d, COUNT(*) n FROM work_logs w JOIN tasks t ON t.id = w.task_id WHERE t.user_id = ? AND t.deleted_at IS NULL AND w.work_date LIKE ? GROUP BY d', 'logs');
+      (await q('SELECT entry_date d, mood, title, substr(body, 1, 120) AS excerpt FROM diary_entries WHERE user_id = ? AND entry_date LIKE ?').all(uid(), m + '-%'))
         .forEach(({ d, ...e }) => { row(d).entry = e; });
       return Object.values(rows).sort((a, b) => b.date.localeCompare(a.date));
     }],
@@ -326,12 +374,16 @@ export function createApp(db) {
       if (!METRICS[metric]) throw new HttpError(404, '없는 돌아보기 항목입니다');
       return (await tasksOf(pid)).filter(METRICS[metric]);
     }],
+    // 내 자료만. user_id·비밀번호 해시·세션은 내보내지 않는다
     ['GET', /^\/api\/export$/, async () => {
-      const all = (t, order = 'id') => q(`SELECT * FROM ${t} ORDER BY ${order}`).all();
-      const plans = await all('plans');
+      const u = uid(), mine = 'SELECT id FROM tasks WHERE user_id = ' + Number(u);
+      const all = async (t, where, order = 'id') => (await q(`SELECT * FROM ${t} WHERE ${where} ORDER BY ${order}`).all()).map(({ user_id, ...r }) => r);
+      const plans = await all('plans', 'user_id = ' + Number(u));
       return { schema: 'pds-schema-v2', exported_at: now(), timezone: 'Asia/Seoul',
-        plans, plan_revisions: await all('plan_revisions'), tasks: await all('tasks'), task_tags: await all('task_tags', 'task_id, tag'),
-        work_logs: await all('work_logs'), completions: await all('completions'), diary_entries: await all('diary_entries'),
+        plans, plan_revisions: await all('plan_revisions', 'plan_id IN (SELECT id FROM plans WHERE user_id = ' + Number(u) + ')'),
+        tasks: await all('tasks', 'user_id = ' + Number(u)), task_tags: await all('task_tags', 'task_id IN (' + mine + ')', 'task_id, tag'),
+        work_logs: await all('work_logs', 'task_id IN (' + mine + ')'), completions: await all('completions', 'task_id IN (' + mine + ')'),
+        diary_entries: await all('diary_entries', 'user_id = ' + Number(u)),
         reviews: await Promise.all(plans.filter((p) => !p.deleted_at).map(async (p) => ({ plan_id: p.id, ...review(await tasksOf(p.id)) }))) };
     }],
   ];
@@ -339,11 +391,18 @@ export function createApp(db) {
   return async function handle(req, res) {
     const url = new URL(req.url, 'http://x');
     const send = (status, body, headers = {}) => {
-      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'X-Content-Type-Options': 'nosniff', ...headers });
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store', ...headers });
       res.end(JSON.stringify(body));
     };
     try {
       if (url.pathname.startsWith('/api/')) {
+        // 다른 사이트가 보낸 쓰기 요청 거부(CSRF): 브라우저가 붙이는 Origin이 이 서버 주소와 다르면 막는다
+        const origin = req.headers.origin;
+        if (origin && req.method !== 'GET' && req.method !== 'HEAD' && new URL(origin).host !== req.headers.host) return send(403, { error: '허용되지 않는 출처의 요청입니다' });
+        const sid = readCookie(req, 'sid');
+        const user = sid ? (await q('SELECT u.id, u.email FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?').get(tokenHash(sid), now())) ?? null : null;
+        if (!user && !PUBLIC_API.test(url.pathname)) return send(401, { error: '로그인이 필요합니다' });
+        const ctx = { user, sid, ip: ipOf(req), secure: req.headers['x-forwarded-proto'] === 'https', headers: {} };
         const matches = routes.map(([m, re, fn]) => [m, url.pathname.match(re), fn]).filter(([, m]) => m);
         if (!matches.length) return send(404, { error: '없는 주소입니다' });
         const hit = matches.find(([m]) => m === req.method);
@@ -355,10 +414,10 @@ export function createApp(db) {
           try { body = raw ? JSON.parse(raw) : {}; } catch { bad('JSON 형식이 잘못되었습니다'); }
           if (!body || typeof body !== 'object') bad('JSON 객체를 보내 주세요');
         }
-        const out = await hit[2](hit[1].slice(1), body, url.searchParams);
+        const out = await als.run(user?.id, () => hit[2](hit[1].slice(1), body, url.searchParams, ctx));
         const [status, data] = Array.isArray(out) && typeof out[0] === 'number' ? out : [200, out];
         const extra = url.pathname === '/api/export' ? { 'Content-Disposition': `attachment; filename="pds-export-${seoulToday()}.json"` } : {};
-        return send(status, data, extra);
+        return send(status, data, { ...extra, ...ctx.headers });
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') return send(405, { error: '허용되지 않는 요청입니다' });
       const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);

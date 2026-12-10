@@ -9,8 +9,21 @@ export async function openDb(url = process.env.TURSO_DATABASE_URL || 'file:./dat
   const client = createClient({ url, authToken });
   await client.executeMultiple(`
     PRAGMA foreign_keys = ON;
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY,
+      email TEXT NOT NULL UNIQUE,   -- 소문자로 저장
+      pw_hash TEXT NOT NULL,        -- scrypt$솔트$해시. 내보내기·API 응답에는 절대 나가지 않는다
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS sessions (
+      token_hash TEXT PRIMARY KEY,  -- 쿠키 값의 SHA-256. DB가 새도 쿠키는 만들 수 없다
+      user_id INTEGER NOT NULL REFERENCES users(id),
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS plans (
       id INTEGER PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id),
       title TEXT NOT NULL,
       goal TEXT NOT NULL DEFAULT '',
       start_date TEXT NOT NULL,
@@ -28,6 +41,7 @@ export async function openDb(url = process.env.TURSO_DATABASE_URL || 'file:./dat
     );
     CREATE TABLE IF NOT EXISTS tasks (
       id INTEGER PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id),
       plan_id INTEGER REFERENCES plans(id),   -- NULL이면 계획에 묶이지 않은 그날의 할 일
       title TEXT NOT NULL,
       due_date TEXT NOT NULL,
@@ -52,16 +66,18 @@ export async function openDb(url = process.env.TURSO_DATABASE_URL || 'file:./dat
     );
     CREATE TABLE IF NOT EXISTS diary_entries (
       id INTEGER PRIMARY KEY,
-      entry_date TEXT NOT NULL UNIQUE,  -- 하루에 일기 한 장
+      user_id INTEGER NOT NULL REFERENCES users(id),
+      entry_date TEXT NOT NULL,
       mood TEXT NOT NULL DEFAULT '',
       title TEXT NOT NULL DEFAULT '',
       body TEXT NOT NULL DEFAULT '',
       went_well TEXT NOT NULL DEFAULT '',
       to_change TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
+      updated_at TEXT NOT NULL,
+      UNIQUE (user_id, entry_date)      -- 사람마다 하루에 일기 한 장
     );
-    CREATE INDEX IF NOT EXISTS tasks_due ON tasks(due_date);
+    CREATE INDEX IF NOT EXISTS tasks_due ON tasks(user_id, due_date);
     CREATE INDEX IF NOT EXISTS logs_date ON work_logs(work_date);
   `);
   // 이미 만들어진 DB(배포된 Turso 등)에는 새 항목을 덧붙인다. 새 DB는 위 CREATE 뒤에 같은 길로 채운다.
