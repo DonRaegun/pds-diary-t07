@@ -709,14 +709,12 @@ function showAuth(mode = 'login', note = '') {
   const signup = mode === 'signup';
   const err = h('p', { class: 'auth-err', role: 'alert' }, note);
   const form = h('form', { class: 'auth-card', novalidate: true },
-    h('p', { class: 'kicker' }, 'PDS Diary'),
-    h('h2', {}, signup ? '처음이에요, 가입할게요' : '내 다이어리 열기'),
-    h('p', { class: 'muted small' }, signup ? '이메일과 비밀번호만 있으면 돼요. 내 기록은 나만 볼 수 있어요.' : '로그인해야 내 계획과 일기가 열려요.'),
+    h('h2', {}, signup ? '새 다이어리 만들기' : '나의 다이어리'),
     h('label', { class: 'field' }, h('span', {}, '이메일'), h('input', { name: 'email', type: 'email', autocomplete: 'email', required: true, maxlength: 200 })),
     h('label', { class: 'field' }, h('span', {}, signup ? '비밀번호 (8자 이상)' : '비밀번호'), h('input', { name: 'password', type: 'password', autocomplete: signup ? 'new-password' : 'current-password', required: true, minlength: signup ? 8 : undefined, maxlength: 200 })),
     err,
-    h('button', { class: 'btn primary', type: 'submit' }, signup ? '가입하고 시작' : '로그인'),
-    h('button', { class: 'link-btn', type: 'button', onclick: () => showAuth(signup ? 'login' : 'signup') }, signup ? '이미 계정이 있어요 → 로그인' : '처음이에요 → 가입하기'));
+    h('button', { class: 'btn primary', type: 'submit' }, signup ? '가입하고 열기' : '다이어리 열기'),
+    h('button', { class: 'link-btn', type: 'button', onclick: () => showAuth(signup ? 'login' : 'signup') }, signup ? '이미 있어요 → 로그인' : '새 다이어리 만들기'));
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const btn = form.querySelector('[type=submit]'); btn.disabled = true; err.textContent = '';
@@ -728,7 +726,7 @@ function showAuth(mode = 'login', note = '') {
       app.replaceChildren(); await render();
     } catch (x) { err.textContent = x.message; btn.disabled = false; }
   });
-  const cover = h('div', { class: 'login-cover' }, h('div', { class: 'login-title' }, h('b', {}, 'PDS'), h('span', {}, 'Diary'), h('i', {}, 'Plan · Do · See')), form, h('i', { class: 'login-ribbon', 'aria-hidden': true }));
+  const cover = h('div', { class: 'login-cover' }, h('div', { class: 'login-title' }, h('b', {}, '플랜두씨'), h('i', {}, 'PLAN · DO · SEE')), form, h('i', { class: 'login-ribbon', 'aria-hidden': true }));
   app.replaceChildren(cover);
   form.email.focus();
 }
