@@ -64,6 +64,7 @@ export function createApp(db, { regMax = 10 } = {}) {
   // 지금 요청을 보낸 사람(로그인한 user id). 모든 자료 조회가 이 값으로 걸러진다
   const als = new AsyncLocalStorage();
   const uid = () => als.getStore();
+  const pub = ({ user_id, ...r }) => r; // 응답에는 내부 user_id를 싣지 않는다
   const plan = async (pid) => (await q('SELECT * FROM plans WHERE id = ? AND user_id = ? AND deleted_at IS NULL').get(pid, uid())) ?? (() => { throw new HttpError(404, '없는 계획입니다'); })();
   const task = async (tid) => (await q('SELECT * FROM tasks WHERE id = ? AND user_id = ? AND deleted_at IS NULL').get(tid, uid())) ?? (() => { throw new HttpError(404, '없는 할 일입니다'); })();
 
@@ -79,7 +80,7 @@ export function createApp(db, { regMax = 10 } = {}) {
   }
   const planFields = (p) => ({ title: p.title, goal: p.goal, success_criteria: p.success_criteria, priority: p.priority, estimate_min: p.estimate_min, start_date: p.start_date, end_date: p.end_date });
   async function planOut(pid) {
-    const p = await plan(pid);
+    const p = pub(await plan(pid));
     const src = p.carried_from_plan_id ? await q('SELECT title FROM plans WHERE id = ?').get(p.carried_from_plan_id) : null; // 출처가 삭제됐어도 제목은 보인다
     return { ...p, carried_from_title: src?.title ?? null };
   }
@@ -92,7 +93,7 @@ export function createApp(db, { regMax = 10 } = {}) {
                 (SELECT COUNT(*) FROM work_logs w WHERE w.task_id = t.id AND w.blocked_reason <> '') AS blocked_count,
                 (SELECT group_concat(tag, ',') FROM task_tags g WHERE g.task_id = t.id) AS tag_list
               FROM tasks t LEFT JOIN completions c ON c.task_id = t.id LEFT JOIN plans p ON p.id = t.plan_id
-              WHERE t.user_id = ? AND t.deleted_at IS NULL AND (${where}) ORDER BY ${order}`).all(uid(), ...params)).map(({ tag_list, ...t }) => ({
+              WHERE t.user_id = ? AND t.deleted_at IS NULL AND (${where}) ORDER BY ${order}`).all(uid(), ...params)).map(({ tag_list, user_id, ...t }) => ({
       ...t,
       tags: tag_list ? tag_list.split(',').sort() : [],
       done: !!t.done_date,
@@ -175,7 +176,7 @@ export function createApp(db, { regMax = 10 } = {}) {
       const st = sp.get('status') ?? '';
       const where = { '': 'deleted_at IS NULL', open: 'deleted_at IS NULL AND closed_at IS NULL', closed: 'deleted_at IS NULL AND closed_at IS NOT NULL', deleted: 'deleted_at IS NOT NULL' }[st];
       if (!where) bad('status는 open·closed·deleted 중 하나여야 합니다');
-      return q(`SELECT * FROM plans WHERE user_id = ? AND ${where} ORDER BY start_date DESC, id DESC`).all(uid());
+      return (await q(`SELECT * FROM plans WHERE user_id = ? AND ${where} ORDER BY start_date DESC, id DESC`).all(uid())).map(pub);
     }],
     // 계획과 첫 이력은 한 트랜잭션(batch)으로: 이력은 방금 넣은 계획 id(last_insert_rowid)를 쓴다
     ['POST', /^\/api\/plans$/, async (_, b) => {
@@ -291,7 +292,7 @@ export function createApp(db, { regMax = 10 } = {}) {
         date: d, tasks, review: review(tasks),
         overdue: d === seoulToday() ? await tasksWhere('t.due_date < ? AND c.id IS NULL', [d]) : [],
         logs: await q('SELECT w.*, t.title AS task_title FROM work_logs w JOIN tasks t ON t.id = w.task_id WHERE w.work_date = ? AND t.user_id = ? AND t.deleted_at IS NULL ORDER BY w.id').all(d, uid()),
-        entry: (await q('SELECT * FROM diary_entries WHERE entry_date = ? AND user_id = ?').get(d, uid())) ?? null,
+        entry: (await q('SELECT * FROM diary_entries WHERE entry_date = ? AND user_id = ?').get(d, uid()).then((e) => e && pub(e))) ?? null,
       };
     }],
     ['GET', /^\/api\/days\/([\d-]+)\/review\/(\w+)$/, async ([d, metric]) => {
@@ -312,7 +313,7 @@ export function createApp(db, { regMax = 10 } = {}) {
          ON CONFLICT(user_id, entry_date) DO UPDATE SET mood=excluded.mood, title=excluded.title, body=excluded.body,
            went_well=excluded.went_well, to_change=excluded.to_change, updated_at=excluded.updated_at`)
         .run(uid(), d, mood, e.title, e.body, e.went_well, e.to_change, t, t);
-      return q('SELECT * FROM diary_entries WHERE entry_date = ? AND user_id = ?').get(d, uid());
+      return pub(await q('SELECT * FROM diary_entries WHERE entry_date = ? AND user_id = ?').get(d, uid()));
     }],
     // 한 해 달력: 달마다 일기 장수와 할 일 완료/전체
     ['GET', /^\/api\/year\/(\d{4})$/, async ([y]) => {

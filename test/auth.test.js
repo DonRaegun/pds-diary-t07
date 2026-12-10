@@ -161,3 +161,12 @@ test('내보내기에는 내 자료만 있고 비밀번호 해시·세션·user_
   for (const bad of ['pw_hash', 'scrypt$', 'token_hash', 'user_id', 'sessions', 'users']) assert.ok(!text.includes(bad), bad);
   assert.equal(JSON.parse(text).plans.length, 1);
 });
+
+test('응답에는 내부 user_id가 실리지 않는다', async () => {
+  const A = await join2('noid@example.com');
+  const pl = (await send('/api/plans', { body: plan, cookie: A })).body;
+  const t = (await send('/api/tasks', { body: { plan_id: pl.id, title: 'x', due_date: '2026-12-10', estimate_min: 5 }, cookie: A })).body;
+  await send('/api/days/2026-12-10/entry', { method: 'PUT', body: { title: '일기' }, cookie: A });
+  for (const r of [pl, t, (await send('/api/plans', { cookie: A })).body, (await send(`/api/plans/${pl.id}`, { cookie: A })).body, (await send('/api/tasks', { cookie: A })).body, (await send('/api/days/2026-12-10', { cookie: A })).body, (await send('/api/days/2026-12-10/entry', { method: 'PUT', body: { title: '일기2' }, cookie: A })).body])
+    assert.ok(!JSON.stringify(r).includes('user_id'));
+});
