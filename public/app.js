@@ -46,6 +46,7 @@ const MOODS = { great: '최고', good: '좋음', soso: '보통', tired: '피곤'
 function route() {
   const [view, a = '', b = ''] = location.hash.slice(1).split('/');
   if (view === 'plans') return { view, planId: a, metric: b };
+  if (view === 'check') return { view };
   if (view === 'calendar') return { view, month: /^\d{4}-\d{2}$/.test(a) ? a : (lastDay ?? today()).slice(0, 7) };
   return { view: 'day', date: /^\d{4}-\d{2}-\d{2}$/.test(a) ? a : today(), metric: b };
 }
@@ -89,6 +90,7 @@ function icon(d) {
 const ICONS = {
   day: 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11',
   calendar: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
+  check: 'M4 19h16M7 16v-5M12 16V6M17 16v-8',
   plans: 'M10 6h10M10 12h10M10 18h10M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17',
 };
 
@@ -265,7 +267,7 @@ async function render() {
   const r = route();
   const still = quiet; quiet = false; // 끌다 되돌린 직후엔 넘김 없이 다시 그린다
   try {
-    const { left, right, folio } = r.view === 'plans' ? await plansView(r) : r.view === 'calendar' ? await calendarView(r) : await dayView(r);
+    const { left, right, folio } = r.view === 'plans' ? await plansView(r) : r.view === 'check' ? await checkView() : r.view === 'calendar' ? await calendarView(r) : await dayView(r);
     const newL = page('left', left, folio?.[0]), newR = page('right', right, folio?.[1]);
     // 오늘 쪽에는 리본이 종이 위에 놓여 있다: 쪽의 일부라 넘길 때 종이와 함께 넘어간다
     // 리본은 종이의 일부로 그린다(GPT 제안): 오늘 = 오른쪽 쪽 위에 몸통+아래 끝, 미래(달력·계획 포함) = 왼쪽 쪽 밑으로 끝만,
@@ -275,7 +277,7 @@ async function render() {
     // 리본이 책등 반대편으로 옮겨 갈 때만 넘어가는 종이가 리본을 싣고 간다(아니면 리본은 더 깊은 쪽에 그대로)
     const carry = lastRibbon !== null && (lastRibbon === 'future') !== (ribbonAt === 'future');
     lastRibbon = ribbonAt;
-    if (r.view !== 'plans') { // 끌어 넘길 수 있는 모서리 (키보드는 날짜 줄·화살표로 이동)
+    if (r.view !== 'plans' && r.view !== 'check') { // 끌어 넘길 수 있는 모서리 (키보드는 날짜 줄·화살표로 이동)
       newL.append(h('i', { class: 'corner prev', title: '끌어서 이전 쪽으로', 'aria-hidden': true }));
       newR.append(h('i', { class: 'corner next', title: '끌어서 다음 쪽으로', 'aria-hidden': true }));
     }
@@ -289,19 +291,19 @@ async function render() {
     // 종이 단면 두께: 한 해 중 지금 쪽의 위치만큼 왼쪽(넘긴 쪽)이 두꺼워지고 오른쪽이 얇아진다
     // 책 구성 = 책갈피 순서: 앞쪽 일기(4~38%, 날짜 순) → 가운데 달력(50%) → 맨 뒤 계획(94%)
     // 일기는 늘 왼쪽이 얇고 오른쪽이 두껍다, 달력은 양쪽 비슷, 계획은 왼쪽이 두껍다
-    const f = r.view === 'calendar' ? 0.5 : r.view === 'plans' ? 0.94 : 0.04 + 0.34 * (dayOfYear(r.date) - 1) / 364, stack = [Math.round(3 + 15 * f), Math.round(3 + 15 * (1 - f))];
+    const f = r.view === 'calendar' ? 0.5 : r.view === 'check' ? 0.7 : r.view === 'plans' ? 0.94 : 0.04 + 0.34 * (dayOfYear(r.date) - 1) / 364, stack = [Math.round(3 + 15 * f), Math.round(3 + 15 * (1 - f))];
     const book = h('div', { class: 'book' });
     const edge = document.createElementNS(SVGNS, 'svg');
     edge.setAttribute('class', 'stack-edge'); edge.setAttribute('aria-hidden', 'true');
     book.append(edge, 
-      h('nav', { class: 'bookmarks', 'aria-label': '책갈피' }, [['day', '일기', '#day/' + (lastDay ?? today())], ['calendar', '달력', '#calendar'], ['plans', '계획', '#plans']].map(([k, label, href]) =>
+      h('nav', { class: 'bookmarks', 'aria-label': '책갈피' }, [['day', '일기', '#day/' + (lastDay ?? today())], ['calendar', '달력', '#calendar'], ['check', '점검', '#check'], ['plans', '계획', '#plans']].map(([k, label, href]) =>
         h('a', { href, class: k === r.view ? 'on' : '', 'aria-current': k === r.view ? 'page' : null }, icon(ICONS[k]), h('span', {}, label)))),
       spread);
     app.replaceChildren(book);
     const prevStack = lastStack ?? stack;
     lastStack = stack;
     // 책갈피로 다른 곳을 펼치거나 다른 날짜로 갈 때 책장을 넘긴다(책갈피 순서·날짜 순서대로 방향)
-    const order = ['day', 'calendar', 'plans']; // 책 속 위치 순서 = 책갈피 순서
+    const order = ['day', 'calendar', 'check', 'plans']; // 책 속 위치 순서 = 책갈피 순서
     const next = prevView !== r.view ? order.indexOf(r.view) > order.indexOf(prevView) : r.view === 'calendar' ? r.month > prevMonth : r.date > prevDay;
     const turned = prevView !== r.view || (r.view === 'day' && prevDay !== r.date) || (r.view === 'calendar' && prevMonth !== r.month);
     if (oldL && oldR && turned && !still && !reduceMotion()) {
@@ -537,6 +539,86 @@ async function calendarView({ month }) {
     })),
     h('p', { class: 'center' }, h('a', { class: 'btn small', href: '#day/' + today() }, '오늘 일기로')),
   ];
+  return { left, right };
+}
+
+/* ───────── 5일 점검: 왼쪽 = 정하기·기록하기, 오른쪽 = 기록·그래프·전후 비교 ───────── */
+
+// 날짜별 하루 계획 오차(분) 막대그래프. 값은 기록에서 그대로 가져오고, 규칙을 바꾼 뒤 기록은 색을 다르게 한다
+function errorChart(records, changed) {
+  const W = 360, H = 170, L = 30, B = 26, T = 14, max = Math.max(10, ...records.map((r) => r.error_minutes)), slot = (W - L) / 5, ph = H - B - T;
+  const mk = (tag, at, txt) => { const e = document.createElementNS(SVGNS, tag); for (const [k, x] of Object.entries(at)) e.setAttribute(k, x); if (txt !== undefined) e.textContent = txt; return e; };
+  const svg = mk('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart', role: 'img', 'aria-label': '날짜별 하루 계획 오차(분) 막대그래프' });
+  [0, 0.5, 1].forEach((k) => { const y = T + ph * (1 - k); svg.append(mk('line', { x1: L, x2: W, y1: y, y2: y, class: 'grid-line' }), mk('text', { x: L - 5, y: y + 4, 'text-anchor': 'end' }, Math.round(max * k))); });
+  records.forEach((r) => {
+    const x = L + (r.day_no - 1) * slot + slot * 0.2, bh = ph * r.error_minutes / max;
+    svg.append(mk('rect', { x, y: T + ph - bh, width: slot * 0.6, height: bh, rx: 3, class: r.day_no > 2 && changed ? 'bar-after' : 'bar-before' }),
+      mk('text', { x: x + slot * 0.3, y: T + ph - bh - 4, 'text-anchor': 'middle' }, r.error_minutes), mk('text', { x: x + slot * 0.3, y: H - 8, 'text-anchor': 'middle' }, r.day_no + '일차'));
+  });
+  if (changed) svg.append(mk('line', { x1: L + 2 * slot, x2: L + 2 * slot, y1: T, y2: T + ph, class: 'split' }));
+  return svg;
+}
+
+async function checkView() {
+  const v = await api('/experiment'), n = v.records.length, ex = v.experiment, rc = v.rule_change, max = v.max_days;
+  const send = (msg) => async (d, form) => { await api(form.dataset.url, d); toast(msg); render(); };
+  const left = [h('header', { class: 'page-head' }, h('h2', {}, '5일 점검'),
+    h('p', { class: 'muted' }, '내 계획이 실제와 얼마나 맞는지 5일 동안 점검합니다. 하루에 「계획한 시간」과 「실제로 일한 시간」 두 숫자만 적으면 차이(하루 계획 오차)를 계산해 줍니다.'))];
+  if (!ex) {
+    left.push(section('1일차', '질문과 계획 규칙 정하기',
+      h('form', { class: 'stack', 'data-url': '/experiment', onsubmit: submitter(send('1일차 질문과 규칙을 정했습니다')) },
+        h('p', { class: 'req-note' }, '* 표시는 꼭 입력해야 하는 칸입니다. 정하면 고칠 수 없습니다.'),
+        field('이 5일로 답하려는 질문 (한 문장)', h('input', { name: 'question', required: true, maxlength: 300, placeholder: '예: 하루 계획 시간을 줄여 잡으면 계획과 실제의 차이가 줄어드나?' })),
+        field('지금 내가 계획을 세우는 방식 (계획 규칙)', h('input', { name: 'plan_rule', required: true, maxlength: 300, placeholder: '예: 하루에 6시간 일하는 것으로 계획한다' })),
+        h('button', { class: 'btn primary', type: 'submit' }, '1일차에 정하기'))));
+  } else {
+    left.push(h('div', { class: 'note-card' }, h('div', {}, h('b', {}, '질문 '), ex.question), h('div', {}, h('b', {}, '처음 규칙 '), ex.plan_rule_at_start),
+      h('div', {}, h('b', {}, '지금 규칙 '), ex.current_plan_rule), h('div', { class: 'muted small' }, '정한 시각 ' + fmtTime(ex.created_at))));
+    if (n === 2 && !rc) {
+      left.push(section('2일차 뒤 · 3일차 앞', '계획 규칙 한 번 바꾸기',
+        h('form', { class: 'stack', 'data-url': '/experiment/rule-change', onsubmit: submitter(async (d, f) => { if (!confirm('계획 규칙은 한 번만 바꿀 수 있습니다. 바꿀까요?')) return; await send('계획 규칙을 바꿨습니다')(d, f); }) },
+          field('새 계획 규칙', h('input', { name: 'new_rule', required: true, maxlength: 300, placeholder: '예: 하루에 4시간 일하는 것으로 계획한다' })),
+          field('바꾼 이유', h('input', { name: 'reason', required: true, maxlength: 500, placeholder: '예: 계획한 만큼 해내지 못한 날이 많았다' })),
+          h('button', { class: 'btn primary', type: 'submit' }, '규칙 한 번 바꾸기'))));
+    } else if (n < max) {
+      const f = h('form', { class: 'stack', 'data-url': '/experiment/records', onsubmit: submitter(send('기록했습니다')) },
+        field('날짜(서울)', h('input', { type: 'date', name: 'record_date', required: true, max: v.today, value: v.today })),
+        h('div', { class: 'grid2' },
+          field('계획한 시간(분)', h('input', { type: 'number', name: 'planned_minutes', required: true, min: 0, max: 1440 })),
+          field('실제로 일한 시간(분)', h('input', { type: 'number', name: 'actual_minutes', required: true, min: 0, max: 1440 }))),
+        field('메모 (선택)', h('input', { name: 'note', maxlength: 500 })),
+        h('button', { class: 'btn small', type: 'button', onclick: async () => {
+          try { // 그날 일기장에 적은 할 일의 예상 시간 합과 실행 기록의 시간 합으로 채운다. 맞는지 보고 고친다
+            const d = await api('/days/' + f.record_date.value);
+            if (!d.tasks.length && !d.logs.length) throw new Error('그날 적은 할 일도 실행 기록도 없습니다. 숫자를 직접 적어 주세요');
+            if (d.tasks.length) f.planned_minutes.value = d.tasks.reduce((s, t) => s + t.estimate_min, 0);
+            if (d.logs.length) f.actual_minutes.value = d.logs.reduce((s, l) => s + l.minutes, 0);
+            toast(`할 일 ${d.tasks.length}개, 실행 기록 ${d.logs.length}건으로 채웠습니다. 맞는지 확인하세요`);
+          } catch (err) { toast(err.message, false); }
+        } }, '그날 할 일·실행 기록에서 숫자 채우기'),
+        h('button', { class: 'btn primary', type: 'submit' }, `${n + 1}일차 기록하기`));
+      left.push(section(`${n + 1}일차`, '오늘 기록하기', f));
+    } else left.push(h('p', { class: 'muted' }, `${max}일 기록을 모두 남겼습니다. 오른쪽에서 바꾸기 전과 후를 비교해 보세요.`));
+  }
+  const right = [section('기록', `날짜별 기록 (${n}/${max}일)`,
+    n ? h('table', { class: 'exp-table' }, h('thead', {}, h('tr', {}, ['일차', '날짜', '계획', '실제', '오차', '메모'].map((t) => h('th', {}, t)))),
+      h('tbody', {}, v.records.map((r) => h('tr', {}, h('td', {}, r.day_no), h('td', {}, r.record_date.slice(5)), h('td', {}, r.planned_minutes), h('td', {}, r.actual_minutes),
+        h('td', {}, r.error_minutes, r.outlier ? h('span', { class: 'badge' }, '튀는 값') : null), h('td', {}, r.note || '-'))))) : h('p', { class: 'muted' }, '아직 기록이 없습니다. (분 단위)'))];
+  if (n) {
+    const s = v.summary;
+    right.push(errorChart(v.records, !!rc), h('p', { class: 'small muted' }, h('i', { class: 'sw before' }), '규칙 바꾸기 전 ', rc && [h('i', { class: 'sw after' }), '규칙 바꾼 뒤']),
+      h('p', {}, h('b', {}, `합계(${s.days}일) `), `계획 ${s.planned_sum}분 · 실제 ${s.actual_sum}분 · 오차 ${s.error_sum}분 — 평균 오차 `, h('b', {}, s.error_avg + '분')),
+      h('p', { class: 'small muted' }, '평균 = 오차 합계 ÷ 기록한 날 수, 소수 첫째 자리. 튀는 값도 평균에서 빼지 않습니다.'));
+  }
+  if (rc) {
+    const c = v.comparison, row = (name, p) => h('tr', {}, h('td', {}, name), h('td', {}, p.days + '일'), h('td', {}, p.error_avg === null ? '기록 없음' : p.error_avg + c.unit));
+    right.push(section('See', '바꾸기 전 · 후 비교', h('p', { class: 'small muted' }, `같은 지표「${c.metric}」· 같은 단위 ${c.unit} · 같은 계산 규칙`),
+      h('table', { class: 'exp-table' }, h('thead', {}, h('tr', {}, ['구간', '기록한 날', '평균 오차'].map((t) => h('th', {}, t)))), h('tbody', {}, row('바꾸기 전 (1~2일차)', c.before), row('바꾼 뒤 (3~5일차)', c.after))),
+      h('p', {}, c.diff_error_avg === null ? '아직 바꾼 뒤 기록이 없어 비교할 수 없습니다.' : `뒤 − 앞 = ${c.diff_error_avg > 0 ? '+' : ''}${c.diff_error_avg}${c.unit} (작을수록 계획이 현실에 가깝습니다. 나빠졌어도 그대로 기록합니다.)`),
+      h('div', { class: 'note-card small' }, h('div', {}, '바꾼 시각 ' + fmtTime(rc.changed_at)), h('div', {}, '이전 규칙: ' + rc.old_rule), h('div', {}, '새 규칙: ' + rc.new_rule), h('div', {}, '이유: ' + rc.reason))));
+  }
+  right.push(h('details', { class: 'rules small' }, h('summary', {}, '계산 규칙 보기'), h('p', {}, h('b', {}, '지표 '), v.metric.metric_name + ' (' + v.metric.unit + ')'), h('p', {}, v.metric.calc_rule),
+    ['missing', 'duplicate', 'outlier', 'rounding'].map((k) => h('p', {}, v.rules[k]))));
   return { left, right };
 }
 

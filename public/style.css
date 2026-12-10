@@ -588,3 +588,19 @@ body.guest .account { display: none; }
 .auth-card .link-btn { align-self: center; color: #5a6270; }
 .auth-err { min-height: 1.2em; margin: -6px 0 0; font-size: 13px; color: #b13a3a; }
 @media (max-width: 900px) { .login-cover { padding: 40px 20px 28px 36px; min-height: 520px; } .login-cover::before { inset: 12px 10px 12px 30px; } }
+
+/* 5일 점검 */
+.note-card { margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: rgba(0,0,0,.02); font-size: 13px; line-height: 1.6; }
+.exp-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 10px; }
+.exp-table th, .exp-table td { padding: 5px 6px; border-bottom: 1px solid var(--line); text-align: left; }
+.exp-table th { font-weight: 500; color: var(--muted); font-size: 12px; }
+.exp-table .badge { margin-left: 6px; padding: 1px 6px; border-radius: 6px; background: #f3d9d3; color: #8a2f1f; font-size: 11px; }
+.chart { width: 100%; height: auto; display: block; }
+.chart text { font-size: 10px; fill: var(--muted); }
+.chart .grid-line { stroke: var(--line); stroke-width: 1; }
+.chart .split { stroke: var(--muted); stroke-dasharray: 4 3; }
+.chart .bar-before { fill: #3f5675; }
+.chart .bar-after { fill: #8a5a9a; }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; }
+.sw.before { background: #3f5675; } .sw.after { background: #8a5a9a; }
+.rules summary { cursor: pointer; color: var(--muted); }

@@ -102,6 +102,32 @@
       "user_id": "INTEGER NOT NULL REFERENCES users(id)",
       "created_at": "TEXT NOT NULL (timestamp)",
       "expires_at": "TEXT NOT NULL (timestamp)"
+    },
+    "experiments": {
+      "id": "INTEGER PRIMARY KEY",
+      "user_id": "INTEGER NOT NULL UNIQUE → users.id",
+      "question": "TEXT NOT NULL (질문 한 문장, 고치지 않음)",
+      "plan_rule": "TEXT NOT NULL (처음 계획 규칙)",
+      "created_at": "TEXT NOT NULL (UTC ISO)"
+    },
+    "day_records": {
+      "id": "INTEGER PRIMARY KEY",
+      "user_id": "INTEGER NOT NULL → users.id",
+      "record_date": "TEXT NOT NULL (서울 날짜, 사람마다 하루 한 건 UNIQUE)",
+      "planned_minutes": "INTEGER NOT NULL ≥ 0",
+      "actual_minutes": "INTEGER NOT NULL ≥ 0",
+      "note": "TEXT NOT NULL DEFAULT ''",
+      "created_at": "TEXT NOT NULL"
+    },
+    "rule_changes": {
+      "id": "INTEGER PRIMARY KEY",
+      "user_id": "INTEGER NOT NULL UNIQUE → users.id (규칙 변경은 한 번)",
+      "changed_at": "TEXT NOT NULL",
+      "reason": "TEXT NOT NULL",
+      "old_rule": "TEXT NOT NULL",
+      "new_rule": "TEXT NOT NULL",
+      "after_record1_id": "INTEGER NOT NULL → day_records.id (2일차까지의 두 기록)",
+      "after_record2_id": "INTEGER NOT NULL → day_records.id"
     }
   },
   "review": {
@@ -114,7 +140,7 @@
     "actual": "그 할 일들의 work_logs.minutes 합계(분, 기록한 날짜와 무관)",
     "diff": "차이 = actual − estimate (분). 대상이 없으면 0"
   },
-  "export": "GET /api/export — 로그인한 본인의 plans, plan_revisions, tasks(삭제 표시 포함), task_tags, work_logs, completions, diary_entries + 계획별 review를 JSON 파일 한 개로 내려준다. user_id·비밀번호 해시·세션은 들어가지 않는다.",
+  "export": "GET /api/export — 로그인한 본인의 plans, plan_revisions, tasks(삭제 표시 포함), task_tags, work_logs, completions, diary_entries, experiments·day_records·rule_changes(5일 점검) + 계획별 review를 JSON 파일 한 개로 내려준다. user_id·비밀번호 해시·세션은 들어가지 않는다.",
   "tasks_api": {
     "list": "GET /api/tasks?plan_id&q&status(open|done|delayed|blocked)&tag&priority&sort(due|priority|estimate|title|created)&dir(asc|desc) — 검색·거르기·정렬은 서버(SQL)가 한다. 같은 값이면 due_date → priority → id 순(tie-breaker).",
     "create": "POST /api/tasks",
@@ -130,5 +156,11 @@
     "delete": "DELETE /api/plans/:id (deleted_at 표시, 소속 할 일도 함께 표시)",
     "restore": "POST /api/plans/:id/restore"
   },
-  "auth_api": "POST /api/auth/register {email,password} → 201 + 세션 쿠키 · POST /api/auth/login → 200 + 쿠키 · POST /api/auth/logout · GET /api/auth/me. 그 밖의 /api/*는 로그인 없으면 401, 남의 자료는 404."
+  "auth_api": "POST /api/auth/register {email,password} → 201 + 세션 쿠키 · POST /api/auth/login → 200 + 쿠키 · POST /api/auth/logout · GET /api/auth/me. 그 밖의 /api/*는 로그인 없으면 401, 남의 자료는 404.",
+  "experiment_api": {
+    "GET /api/experiment": "질문·규칙·날짜별 기록·합계·바꾸기 전후 비교(지표 하루 계획 오차, 단위 분)",
+    "POST /api/experiment": "1일차에 질문·계획 규칙 정하기(한 번만, 409)",
+    "POST /api/experiment/records": "하루 기록(계획한 분·실제 분). 같은 날짜 409, 5일 초과 409, 빈 값 400",
+    "POST /api/experiment/rule-change": "2일차 뒤·3일차 앞에서 계획 규칙을 한 번만 바꾸기"
+  }
 }

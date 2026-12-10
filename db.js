@@ -97,6 +97,34 @@ export async function openDb(url = process.env.TURSO_DATABASE_URL || 'file:./dat
   await add('work_logs', 'started_at', 'TEXT');                                // UTC ISO
   await add('work_logs', 'ended_at', 'TEXT');
   await client.executeMultiple(`
+    -- 5일 점검: 계정마다 하나. 질문·계획 규칙은 만든 뒤 고치지 않는다(고치는 길이 없음)
+    CREATE TABLE IF NOT EXISTS experiments (
+      id INTEGER PRIMARY KEY,
+      user_id INTEGER NOT NULL UNIQUE REFERENCES users(id),
+      question TEXT NOT NULL,
+      plan_rule TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS day_records (
+      id INTEGER PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id),
+      record_date TEXT NOT NULL,
+      planned_minutes INTEGER NOT NULL CHECK (planned_minutes >= 0),
+      actual_minutes INTEGER NOT NULL CHECK (actual_minutes >= 0),
+      note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      UNIQUE (user_id, record_date)
+    );
+    CREATE TABLE IF NOT EXISTS rule_changes (
+      id INTEGER PRIMARY KEY,
+      user_id INTEGER NOT NULL UNIQUE REFERENCES users(id),
+      changed_at TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      old_rule TEXT NOT NULL,
+      new_rule TEXT NOT NULL,
+      after_record1_id INTEGER NOT NULL REFERENCES day_records(id),
+      after_record2_id INTEGER NOT NULL REFERENCES day_records(id)
+    );
     CREATE TABLE IF NOT EXISTS task_tags (
       task_id INTEGER NOT NULL REFERENCES tasks(id),
       tag TEXT NOT NULL,

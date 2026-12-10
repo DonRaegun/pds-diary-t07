@@ -80,7 +80,7 @@ Node.js 24 이상.
 ```
 npm ci
 npm start      # http://localhost:3000
-npm test       # 자동 테스트 33개 (테스트마다 빈 임시 DB 파일 사용)
+npm test       # 자동 테스트 35개 (테스트마다 빈 임시 DB 파일 사용)
 ```
 
 저장소는 libSQL(`@libsql/client`)입니다.

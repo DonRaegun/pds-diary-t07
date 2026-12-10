@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { openDb } from './db.js';
+import { experimentRoutes } from './experiment.js';
 import { hashPassword, verifyPassword, DUMMY_HASH, newToken, tokenHash, SESSION_DAYS, readCookie, makeLimiter } from './auth.js';
 
 const PUBLIC = join(import.meta.dirname, 'public');
@@ -171,6 +172,7 @@ export function createApp(db, { regMax = 10 } = {}) {
 
   const routes = [
     ...authRoutes,
+    ...experimentRoutes({ q, uid, now, seoulToday, HttpError, bad, text, date, minutes }),
     // ?status=open(진행 중) | closed(끝남) | deleted(삭제 표시) — 없으면 삭제하지 않은 계획 전부
     ['GET', /^\/api\/plans$/, async (_, __, sp) => {
       const st = sp.get('status') ?? '';
@@ -385,6 +387,8 @@ export function createApp(db, { regMax = 10 } = {}) {
         tasks: await all('tasks', 'user_id = ' + Number(u)), task_tags: await all('task_tags', 'task_id IN (' + mine + ')', 'task_id, tag'),
         work_logs: await all('work_logs', 'task_id IN (' + mine + ')'), completions: await all('completions', 'task_id IN (' + mine + ')'),
         diary_entries: await all('diary_entries', 'user_id = ' + Number(u)),
+        experiments: await all('experiments', 'user_id = ' + Number(u)), day_records: await all('day_records', 'user_id = ' + Number(u)),
+        rule_changes: await all('rule_changes', 'user_id = ' + Number(u)),
         reviews: await Promise.all(plans.filter((p) => !p.deleted_at).map(async (p) => ({ plan_id: p.id, ...review(await tasksOf(p.id)) }))) };
     }],
   ];
