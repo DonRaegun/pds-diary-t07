@@ -209,7 +209,7 @@ function openBook(book) {
   const back = h('div', { class: 'cover-back' });
   back.append(copy);
   const cover = h('div', { class: 'cover', 'aria-hidden': true },
-    h('div', { class: 'cover-front' }, h('b', {}, 'PDS Diary'), h('small', {}, today().slice(0, 4))), back);
+    h('div', { class: 'cover-front' }, h('b', {}, '플랜두씨'), h('small', {}, today().slice(0, 4))), back);
   book.append(cover);
   book.classList.add('opening');
   return new Promise((done) => {
@@ -730,7 +730,11 @@ function showAuth(mode = 'login', note = '') {
   app.replaceChildren(cover);
   form.email.focus();
 }
+// 내 계정 메뉴: 바깥을 누르거나 Esc를 누르면 닫힌다
+document.addEventListener('click', (e) => { const d = $('#account'); if (d.open && !d.contains(e.target)) d.open = false; });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#account').open = false; });
 $('#logout').addEventListener('click', async () => {
+  $('#account').open = false;
   if (saveTimer) await saveEntry().catch(() => {}); // 쓰던 일기는 로그아웃 전에 저장
   await api('/auth/logout', {}).catch(() => {});
   showAuth('login', '로그아웃했어요.');

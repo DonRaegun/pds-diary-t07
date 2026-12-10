@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>PDS 다이어리</title>
+  <title>플랜두씨 — PDS Diary</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&family=Song+Myung&family=Noto+Serif+KR:wght@500;700&display=swap">
@@ -11,12 +11,16 @@
 </head>
 <body class="guest">
   <header class="topbar">
-    <a class="brand" href="#day">PDS Diary</a>
-    <nav class="account" aria-label="내 계정">
-      <span id="who" class="who"></span>
-      <a class="export" href="/api/export" download>내보내기(JSON)</a>
-      <button type="button" id="logout" class="export">로그아웃</button>
-    </nav>
+    <a class="brand" href="#day">플랜두씨</a>
+    <details class="account" id="account">
+      <summary>내 계정</summary>
+      <div class="account-menu">
+        <p class="who-label">로그인 계정</p>
+        <p id="who" class="who"></p>
+        <a class="menu-item" href="/api/export" download>내보내기(JSON)</a>
+        <button type="button" id="logout" class="menu-item">로그아웃</button>
+      </div>
+    </details>
   </header>
   <div id="app" class="stage" aria-live="polite"></div>
   <div id="toasts" aria-live="assertive"></div>
