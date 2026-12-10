@@ -6,7 +6,7 @@ import { openDb } from './db.js';
 import { hashPassword, verifyPassword, DUMMY_HASH, newToken, tokenHash, SESSION_DAYS, readCookie, makeLimiter } from './auth.js';
 
 const PUBLIC = join(import.meta.dirname, 'public');
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json' };
 
 const now = () => new Date().toISOString();
 export const seoulToday = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(d);
