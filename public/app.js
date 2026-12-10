@@ -21,6 +21,7 @@ function toast(msg, ok = true) {
 async function api(path, body, method = body ? 'POST' : 'GET', opts = {}) {
   const res = await fetch('/api' + path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body && JSON.stringify(body), ...opts });
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && !path.startsWith('/auth/')) { showAuth('login', '로그인이 만료되었어요. 다시 로그인해 주세요.'); throw new Error('로그인이 필요합니다'); }
   if (!res.ok) throw new Error(data.error || `요청 실패 (${res.status})`);
   return data;
 }
@@ -700,4 +701,41 @@ app.addEventListener('pointerdown', (e) => {
   addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
   location.hash = target;
 });
-render();
+/* ───────── 가입·로그인 ───────── */
+// 로그인 전에는 이 카드만 보인다. 자료는 서버가 로그인한 사람 것만 내려 주므로 화면을 숨기는 것으로 끝나지 않는다.
+function setMe(u) { document.body.classList.toggle('guest', !u); $('#who').textContent = u ? u.email : ''; }
+function showAuth(mode = 'login', note = '') {
+  setMe(null);
+  const signup = mode === 'signup';
+  const err = h('p', { class: 'auth-err', role: 'alert' }, note);
+  const form = h('form', { class: 'auth-card', novalidate: true },
+    h('p', { class: 'kicker' }, 'PDS Diary'),
+    h('h2', {}, signup ? '처음이에요, 가입할게요' : '내 다이어리 열기'),
+    h('p', { class: 'muted small' }, signup ? '이메일과 비밀번호만 있으면 돼요. 내 기록은 나만 볼 수 있어요.' : '로그인해야 내 계획과 일기가 열려요.'),
+    h('label', { class: 'field' }, h('span', {}, '이메일'), h('input', { name: 'email', type: 'email', autocomplete: 'email', required: true, maxlength: 200 })),
+    h('label', { class: 'field' }, h('span', {}, signup ? '비밀번호 (8자 이상)' : '비밀번호'), h('input', { name: 'password', type: 'password', autocomplete: signup ? 'new-password' : 'current-password', required: true, minlength: signup ? 8 : undefined, maxlength: 200 })),
+    err,
+    h('button', { class: 'btn primary', type: 'submit' }, signup ? '가입하고 시작' : '로그인'),
+    h('button', { class: 'link-btn', type: 'button', onclick: () => showAuth(signup ? 'login' : 'signup') }, signup ? '이미 계정이 있어요 → 로그인' : '처음이에요 → 가입하기'));
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = form.querySelector('[type=submit]'); btn.disabled = true; err.textContent = '';
+    try {
+      const u = await api(signup ? '/auth/register' : '/auth/login', formData(form));
+      setMe(u); lastDay = lastView = lastMonth = null;
+      cover.classList.add('opening'); // 표지가 열린 뒤 다이어리를 그린다
+      if (!reduceMotion()) await new Promise((r) => setTimeout(r, 750));
+      app.replaceChildren(); await render();
+    } catch (x) { err.textContent = x.message; btn.disabled = false; }
+  });
+  const cover = h('div', { class: 'login-cover' }, h('div', { class: 'login-title' }, h('b', {}, 'PDS'), h('span', {}, 'Diary'), h('i', {}, 'Plan · Do · See')), form, h('i', { class: 'login-ribbon', 'aria-hidden': true }));
+  app.replaceChildren(cover);
+  form.email.focus();
+}
+$('#logout').addEventListener('click', async () => {
+  if (saveTimer) await saveEntry().catch(() => {}); // 쓰던 일기는 로그아웃 전에 저장
+  await api('/auth/logout', {}).catch(() => {});
+  showAuth('login', '로그아웃했어요.');
+});
+// 시작: 쿠키로 로그인 상태를 먼저 확인한다
+api('/auth/me').then((u) => { setMe(u); return render(); }, () => showAuth('login'));

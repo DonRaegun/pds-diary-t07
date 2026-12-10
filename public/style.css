@@ -534,3 +534,26 @@ button.check:hover { border-color: var(--accent); background: var(--accent-soft)
 
 .check-line { display: flex; align-items: center; gap: 6px; margin: 4px 0 8px; font-size: 13px; cursor: pointer; }
 .check-line input { width: 18px; height: 18px; }
+
+/* 가입·로그인 */
+.account { display: flex; align-items: center; gap: 8px; }
+.account .who { font-size: 13px; color: var(--muted); max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.export { background: none; cursor: pointer; font-family: inherit; }
+body.guest .account { display: none; }
+/* 닫힌 다이어리 표지: 로그인하면 왼쪽 책등을 축으로 열린다 */
+.login-cover { position: relative; width: min(400px, 92%); margin: 24px auto 48px; padding: 34px 26px 40px 44px; background: var(--cover); border-radius: 4px 14px 14px 4px; transform-origin: left center; transition: transform .75s ease-in, opacity .75s ease-in;
+  box-shadow: inset 14px 0 0 var(--cover-edge), inset 16px 0 0 rgba(255,255,255,.06), 0 18px 40px rgba(0,0,0,.35), 6px 0 0 -2px #f0ebe0, 9px 0 0 -3px #d9d2c2; }
+.login-cover.opening { transform: perspective(1400px) rotateY(-110deg); opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .login-cover { transition: none; } }
+.login-title { text-align: center; color: #d9c7a0; font-family: var(--serif); margin-bottom: 22px; }
+.login-title b { display: block; font-size: 38px; letter-spacing: .18em; font-weight: 700; }
+.login-title span { display: block; font-size: 22px; letter-spacing: .3em; margin-top: -2px; }
+.login-title i { display: block; margin-top: 10px; font: 500 11px var(--sans); letter-spacing: .25em; text-transform: uppercase; opacity: .7; font-style: normal; }
+.login-ribbon { position: absolute; right: 36px; bottom: -22px; width: 16px; height: 44px; background: var(--ribbon); clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%); }
+.auth-card { padding: 20px 20px 16px; background: var(--paper); border: 1px solid var(--line); border-radius: 3px; box-shadow: 0 2px 0 var(--paper-edge); display: flex; flex-direction: column; gap: 6px; }
+.auth-card h2 { margin: 0 0 2px; font-family: var(--serif); font-size: 18px; }
+.auth-card .kicker { display: none; }
+.auth-card .btn { margin-top: 6px; height: 40px; }
+.auth-card .link-btn { align-self: center; margin-top: 6px; }
+.auth-err { min-height: 1.4em; margin: 2px 0 0; font-size: 13px; color: var(--danger); }
+@media (max-width: 900px) { .login-cover { margin-top: 12px; } .account .who { display: none; } }

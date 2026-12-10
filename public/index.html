@@ -9,12 +9,15 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&family=Noto+Serif+KR:wght@500;700&display=swap">
   <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="guest">
   <header class="topbar">
     <a class="brand" href="#day">PDS Diary</a>
-    <a class="export" href="/api/export" download>내보내기(JSON)</a>
+    <nav class="account" aria-label="내 계정">
+      <span id="who" class="who"></span>
+      <a class="export" href="/api/export" download>내보내기(JSON)</a>
+      <button type="button" id="logout" class="export">로그아웃</button>
+    </nav>
   </header>
-  <p class="notice" role="note">지금은 로그인이 없어 링크를 아는 사람은 누구나 볼 수 있습니다. 남이 봐도 괜찮은 내용만 넣으세요.</p>
   <div id="app" class="stage" aria-live="polite"></div>
   <div id="toasts" aria-live="assertive"></div>
   <script type="module" src="app.js"></script>
