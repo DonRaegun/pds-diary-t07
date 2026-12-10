@@ -550,7 +550,7 @@ body.guest .account { display: none; }
 .login-title { text-align: center; color: #d9c7a0; font-family: var(--serif); margin-bottom: 36px; }
 .login-title b { display: block; font-size: 34px; letter-spacing: .12em; font-weight: 700; }
 .login-title i { display: block; margin-top: 12px; font: 500 10px var(--sans); letter-spacing: .3em; opacity: .75; font-style: normal; }
-.login-ribbon { position: absolute; right: 26px; top: 0; z-index: 2; width: 12px; height: 42px; filter: drop-shadow(1px 2px 2px rgba(0,0,0,.25)); background: #6e2230; clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 82%, 0 100%); }
+.login-ribbon { position: absolute; right: 26px; top: calc(100% - 2px); z-index: 2; width: 16px; height: 46px; filter: drop-shadow(1px 2px 2px rgba(0,0,0,.25)); background: #6e2230; clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 82%, 0 100%); }
 .auth-card { box-sizing: border-box; width: min(280px, 100%); margin: 0 auto; padding: 24px; background: #fbf9f4; color: #343a41; border-radius: 2px; box-shadow: 0 1px 2px rgba(0,0,0,.18); display: flex; flex-direction: column; gap: 14px; }
 .auth-card h2 { margin: 0; font: 700 17px var(--serif); text-align: center; letter-spacing: .04em; }
 .auth-card .kicker { display: none; }
