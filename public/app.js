@@ -812,6 +812,16 @@ function showAuth(mode = 'login', note = '') {
   app.replaceChildren(cover);
   form.email.focus();
 }
+// 6번 기록 가져오기: 6번의 내보내기(JSON) 파일을 올리면 이 계정으로 옮긴다(빈 계정만)
+$('#import-file').addEventListener('change', async (e) => {
+  const file = e.target.files[0]; e.target.value = ''; $('#account').open = false;
+  if (!file) return;
+  try {
+    const r = await api('/import', JSON.parse(await file.text()));
+    toast('6번 기록을 가져왔습니다: ' + Object.entries(r.imported).filter(([, n]) => n).map(([t, n]) => t + ' ' + n).join(', '));
+    render();
+  } catch (err) { toast(err instanceof SyntaxError ? 'JSON 파일이 아닙니다' : err.message, false); }
+});
 // 내 계정 메뉴: 바깥을 누르거나 Esc를 누르면 닫힌다
 document.addEventListener('click', (e) => { const d = $('#account'); if (d.open && !d.contains(e.target)) d.open = false; });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#account').open = false; });

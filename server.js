@@ -4,6 +4,7 @@ import { extname, join } from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { openDb } from './db.js';
 import { experimentRoutes } from './experiment.js';
+import { importRoutes } from './import.js';
 import { hashPassword, verifyPassword, DUMMY_HASH, newToken, tokenHash, SESSION_DAYS, readCookie, makeLimiter } from './auth.js';
 
 const PUBLIC = join(import.meta.dirname, 'public');
@@ -172,6 +173,7 @@ export function createApp(db, { regMax = 10 } = {}) {
 
   const routes = [
     ...authRoutes,
+    ...importRoutes({ q, batch, uid, HttpError, bad }),
     ...experimentRoutes({ q, uid, now, seoulToday, HttpError, bad, text, date, minutes }),
     // ?status=open(진행 중) | closed(끝남) | deleted(삭제 표시) — 없으면 삭제하지 않은 계획 전부
     ['GET', /^\/api\/plans$/, async (_, __, sp) => {
